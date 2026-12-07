@@ -3,8 +3,10 @@
 Xem CPU và RAM ngay trên thanh menu của macOS:
 
 ```
-CPU 23%  RAM 76%
+[icon chip] 23%   [icon thanh RAM] 76%
 ```
+
+Icon đầu là CPU, icon sau là RAM.
 
 Viết bằng Swift + AppKit, không dùng thư viện ngoài. App chỉ nằm trên thanh menu, không có icon ở Dock.
 
@@ -21,6 +23,8 @@ Nên build ngay trên máy sẽ dùng: `build.sh` build theo chip và phiên b�
 ./build.sh install   # build, chép vào ~/Applications và mở app
 ./build.sh           # chỉ build ra build/SysBar.app
 ```
+
+Ở lần chạy đầu sau khi cài, app tự bật **Mở cùng máy**, nên từ lần đăng nhập sau nó tự chạy. Muốn tắt thì bỏ chọn mục này trong menu.
 
 Sau khi sửa mã, chạy lại `./build.sh install`. Bản đang chạy sẽ được thay bằng bản mới.
 
@@ -65,7 +69,7 @@ In số liệu rồi thoát, không mở giao diện:
 
 ```bash
 rm -rf ~/Applications/SysBar.app
-defaults delete local.sysbar   # báo lỗi nếu chưa từng đổi chu kỳ, bỏ qua được
+defaults delete local.sysbar
 ```
 
 ## Lỗi thường gặp

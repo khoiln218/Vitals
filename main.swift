@@ -125,6 +125,43 @@ func runningProcesses() -> [ProcessUsage] {
 
 // MARK: - Status bar
 
+/// Vẽ "icon số%  icon số%" thành một ảnh template, macOS tự đổi màu theo thanh menu.
+func statusImage(cpu: Double, memory: Double) -> NSImage {
+    // Chữ số đều nhau và chừa sẵn chỗ cho hai chữ số, để các icon bên cạnh không bị xê dịch.
+    let attributes: [NSAttributedString.Key: Any] = [
+        .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+    ]
+    let minTextWidth = ("00%" as NSString).size(withAttributes: attributes).width
+    let configuration = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+    let parts = [("cpu", cpu), ("memorychip", memory)].map { symbol, value in
+        let icon = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(configuration) ?? NSImage()
+        let text = String(format: "%.0f%%", value) as NSString
+        let textWidth = max(minTextWidth, ceil(text.size(withAttributes: attributes).width))
+        return (icon: icon, text: text, textWidth: textWidth)
+    }
+
+    let iconGap: CGFloat = 3
+    let groupGap: CGFloat = 8
+    let width = parts.reduce(groupGap) { $0 + $1.icon.size.width + iconGap + $1.textWidth }
+    let image = NSImage(size: NSSize(width: ceil(width), height: 18), flipped: false) { rect in
+        var x: CGFloat = 0
+        for part in parts {
+            let size = part.icon.size
+            part.icon.draw(in: NSRect(
+                x: x, y: (rect.height - size.height) / 2, width: size.width, height: size.height))
+            x += size.width + iconGap
+            let textHeight = part.text.size(withAttributes: attributes).height
+            part.text.draw(
+                at: NSPoint(x: x, y: (rect.height - textHeight) / 2), withAttributes: attributes)
+            x += part.textWidth + groupGap
+        }
+        return true
+    }
+    image.isTemplate = true
+    return image
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let sampler = CPUSampler()
@@ -153,6 +190,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.menu = buildMenu()
         update()
         startTimer()
+        enableLoginOnFirstLaunch()
+    }
+
+    /// Bật "Mở cùng máy" đúng một lần, để sau này người dùng tắt thì không bị bật lại.
+    private func enableLoginOnFirstLaunch() {
+        let key = "didEnableLogin"
+        // Chỉ áp dụng cho bản đã cài, không đăng ký bản chạy thử trong build/.
+        guard !UserDefaults.standard.bool(forKey: key),
+            Bundle.main.bundlePath.contains("/Applications/")
+        else { return }
+        do {
+            try SMAppService.mainApp.register()
+            UserDefaults.standard.set(true, forKey: key)
+        } catch {
+            NSLog("Cannot enable login item: \(error)")
+        }
     }
 
     private func buildMenu() -> NSMenu {
@@ -213,10 +266,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         cpu = sampler.sample()
         memory = MemoryUsage.read()
 
-        // Chữ số đều nhau để các icon bên cạnh không bị xê dịch.
-        statusItem.button?.attributedTitle = NSAttributedString(
-            string: String(format: "CPU %2.0f%%  RAM %2.0f%%", cpu.total, memory.percent),
-            attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)])
+        statusItem.button?.image = statusImage(cpu: cpu.total, memory: memory.percent)
+        statusItem.button?.setAccessibilityLabel(
+            String(format: "CPU %.0f%%, RAM %.0f%%", cpu.total, memory.percent))
 
         cpuItem.title = String(
             format: "CPU %.1f%%  (user %.1f%% · system %.1f%%)", cpu.total, cpu.user, cpu.system)
