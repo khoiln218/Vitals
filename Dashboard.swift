@@ -16,6 +16,9 @@ final class DashboardModel: ObservableObject {
     @Published var topMemory: [ProcessUsage] = []
     /// Dòng đang xổ chi tiết, mỗi lúc một dòng.
     @Published var expanded: String?
+    /// Dòng đang mở menu chuột phải.
+    @Published var contextMenu: String?
+    var onQuit: ((ProcessUsage, _ force: Bool) -> Void)?
 
     func record(cpu: CPUUsage, memory: MemoryUsage) {
         self.cpu = cpu
@@ -216,8 +219,82 @@ private struct StackedBar: View {
     }
 }
 
+/// Bắt chuột phải (và Control-click); các cú bấm khác đi xuyên xuống SwiftUI.
+private struct RightClickCatcher: NSViewRepresentable {
+    let action: () -> Void
+
+    final class Catcher: NSView {
+        var action: () -> Void = {}
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard let event = NSApp.currentEvent,
+                event.type == .rightMouseDown
+                    || (event.type == .leftMouseDown && event.modifierFlags.contains(.control))
+            else { return nil }
+            return super.hitTest(point)
+        }
+
+        override func rightMouseDown(with event: NSEvent) { action() }
+        override func mouseDown(with event: NSEvent) { action() }
+    }
+
+    func makeNSView(context: Context) -> Catcher { Catcher() }
+    func updateNSView(_ view: Catcher, context: Context) { view.action = action }
+}
+
+private struct QuitMenu: View {
+    static let itemHeight: CGFloat = 20
+    static let height = itemHeight * 2 + 8
+
+    @ObservedObject var model: DashboardModel
+    let app: ProcessUsage
+    /// Buộc tắt làm mất dữ liệu chưa lưu nên phải bấm hai lần.
+    @State private var confirming = false
+
+    var body: some View {
+        let allowed = canQuit(app)
+        VStack(spacing: 0) {
+            MenuRow(title: "Tắt \(app.name)", enabled: allowed) { quit(force: false) }
+            MenuRow(title: confirming ? "Bấm lại để buộc tắt" : "Buộc tắt", enabled: allowed) {
+                if confirming { quit(force: true) } else { confirming = true }
+            }
+        }
+        .padding(4)
+        .frame(width: 200)
+        .background(RoundedRectangle(cornerRadius: 7).fill(Color(nsColor: .windowBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.primary.opacity(0.15)))
+        .shadow(radius: 6, y: 2)
+    }
+
+    private func quit(force: Bool) {
+        model.contextMenu = nil
+        model.onQuit?(app, force)
+    }
+}
+
+private struct MenuRow: View {
+    let title: String
+    let enabled: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        let highlighted = enabled && hovering
+        Text(title)
+            .font(.system(size: 12))
+            .lineLimit(1)
+            .foregroundColor(highlighted ? .white : enabled ? .primary : .secondary)
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, minHeight: QuitMenu.itemHeight, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 4).fill(highlighted ? Color.accentColor : .clear))
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+            .onTapGesture { if enabled { action() } }
+    }
+}
+
 /// Chiều cao luôn cố định, vì NSMenu không giãn theo khi đang mở (phần dưới sẽ bị cắt).
-/// Bấm vào app có nhiều tiến trình thì chi tiết thế chỗ cả danh sách; bấm lại để quay về.
+/// Bấm vào một app thì chi tiết thế chỗ cả danh sách; bấm lại để quay về. Chuột phải để tắt app.
 private struct ProcessList: View {
     static let rowHeight: CGFloat = 16
     static let spacing: CGFloat = 2
@@ -241,6 +318,7 @@ private struct ProcessList: View {
                 row(app, count: app.processes.count, isExpanded: true)
                     .contentShape(Rectangle())
                     .onTapGesture { model.expanded = nil }
+                    .overlay(RightClickCatcher { model.contextMenu = id + app.path })
                 details(app)
             } else {
                 ForEach(0..<DashboardModel.processCount, id: \.self) { index in
@@ -249,12 +327,32 @@ private struct ProcessList: View {
                     row(process, count: count, isExpanded: false)
                         .contentShape(Rectangle())
                         .onTapGesture {
-                            if count > 1, let process = process { model.expanded = id + process.path }
+                            if let process = process { model.expanded = id + process.path }
                         }
+                        .overlay(RightClickCatcher {
+                            if let process = process { model.contextMenu = id + process.path }
+                        })
                 }
             }
         }
         .frame(height: Self.height, alignment: .top)
+        .overlay(alignment: .topLeading) { contextMenu }
+    }
+
+    /// Menu tự vẽ trong bảng, vì macOS không mở được menu khác khi bảng đang mở.
+    @ViewBuilder private var contextMenu: some View {
+        if let index = processes.firstIndex(where: { id + $0.path == model.contextMenu }) {
+            let app = processes[index]
+            // Đang xem chi tiết thì dòng của app nằm trên cùng.
+            let row = model.expanded == model.contextMenu ? 0 : index
+            let top = CGFloat(row + 1) * (Self.rowHeight + Self.spacing)
+            ZStack(alignment: .topLeading) {
+                // Bấm ra ngoài để đóng.
+                Color.black.opacity(0.001).onTapGesture { model.contextMenu = nil }
+                QuitMenu(model: model, app: app)
+                    .offset(x: 22, y: min(top, Self.height - QuitMenu.height))
+            }
+        }
     }
 
     private func row(_ process: ProcessUsage?, count: Int, isExpanded: Bool) -> some View {
@@ -268,7 +366,7 @@ private struct ProcessList: View {
             }
             .frame(width: 16, height: 16)
             Text(process?.name ?? " ").lineLimit(1).truncationMode(.middle)
-            if count > 1 {
+            if count > 1 || isExpanded {
                 Text("\(count)").monospacedDigit().foregroundColor(.secondary)
                 Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                     .font(.system(size: 8, weight: .semibold))

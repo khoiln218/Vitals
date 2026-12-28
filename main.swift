@@ -219,6 +219,31 @@ func runningProcesses() -> [ProcessUsage] {
     }
 }
 
+// MARK: - Tắt ứng dụng
+
+/// Chỉ tắt được tiến trình của mình. Chừa Vitals (đã có mục Thoát) và loginwindow (tắt là đăng xuất).
+func canQuit(_ app: ProcessUsage) -> Bool {
+    app.processes.contains { $0.pid == getpid() || $0.name == "loginwindow" } == false
+        && app.processes.contains { kill($0.pid, 0) == 0 }
+}
+
+/// Tắt thường cho app cơ hội hỏi lưu file; `force` thì dừng ngay mọi tiến trình.
+func quit(_ app: ProcessUsage, force: Bool) {
+    // Đọc lại danh sách, vì pid lấy lúc mở menu có thể đã thuộc về tiến trình khác.
+    guard let current = usageByApp(runningProcesses()).first(where: { $0.path == app.path }),
+        canQuit(current)
+    else { return }
+
+    let running = NSWorkspace.shared.runningApplications.filter { $0.bundleURL?.path == app.path }
+    if !force && !running.isEmpty {
+        running.forEach { _ = $0.terminate() }
+        return
+    }
+    for process in current.processes where kill(process.pid, force ? SIGKILL : SIGTERM) != 0 {
+        NSLog("Cannot quit pid \(process.pid): \(String(cString: strerror(errno)))")
+    }
+}
+
 // MARK: - Status bar
 
 /// Vẽ icon con chip (CPU) và thanh RAM đặc, số phần trăm khoét rỗng ở giữa. Ảnh template nên macOS tự đổi màu.
@@ -284,6 +309,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let sampler = CPUSampler()
     private var timer: Timer?
+    private var refreshTimer: Timer?
     private let model = DashboardModel()
     private let loginItem = NSMenuItem()
     private var intervalItems: [NSMenuItem] = []
@@ -298,6 +324,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem.menu = buildMenu()
+        model.onQuit = { [weak self] app, force in self?.quitKeepingMenu(app, force: force) }
         update()
         startTimer()
         enableLoginOnFirstLaunch()
@@ -401,6 +428,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Lần mở sau bắt đầu lại với danh sách thu gọn.
     func menuDidClose(_ menu: NSMenu) {
         model.expanded = nil
+        model.contextMenu = nil
+        refreshTimer?.invalidate()
+    }
+
+    /// Tắt app mà vẫn giữ bảng mở. App lớn có thể mất vài giây mới thoát hết, nên đọc lại
+    /// danh sách mỗi giây trong 15 giây, hoặc tới khi đóng bảng.
+    private func quitKeepingMenu(_ app: ProcessUsage, force: Bool) {
+        quit(app, force: force)
+        refreshTimer?.invalidate()
+        var remaining = 15
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] timer in
+            self?.model.record(processes: runningProcesses())
+            remaining -= 1
+            if remaining == 0 { timer.invalidate() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        refreshTimer = timer
     }
 
     @objc private func changeInterval(_ sender: NSMenuItem) {

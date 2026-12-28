@@ -34,12 +34,13 @@ Bấm vào số trên thanh menu:
 | --- | --- |
 | Phần CPU | Tổng, số nhân, tải trung bình 1 phút, biểu đồ 60 lần cập nhật gần nhất, user / system, 5 ứng dụng tốn CPU nhất |
 | Phần RAM | Đã dùng / tổng, thanh chia App / Wired / Nén, áp lực bộ nhớ, swap, 5 ứng dụng tốn RAM nhất |
+| Tắt ứng dụng | Chuột phải vào app rồi chọn **Tắt** (app được hỏi lưu file) hoặc **Buộc tắt** (bấm hai lần). Bảng vẫn mở. Mờ đi với tiến trình hệ thống, loginwindow và Vitals |
 | Mở Activity Monitor | |
 | Tuỳ chọn → Chu kỳ cập nhật | 1, 2 (mặc định) hoặc 5 giây |
 | Tuỳ chọn → Mở cùng máy | Bật / tắt tự chạy khi đăng nhập |
 | Thoát Vitals | `⌘Q` khi menu đang mở |
 
-Số phần trăm chuyển cam từ 75% và đỏ từ 90%. Ứng dụng chạy nhiều tiến trình có số lượng ghi cạnh tên; bấm vào thì danh sách được thay bằng mọi tiến trình của app đó kèm pid, tốn nhất ở trên (cuộn để xem hết); bấm lại vào tên app để quay về. Danh sách ứng dụng được lấy tại thời điểm mở menu. Đóng rồi mở lại để làm mới.
+Số phần trăm chuyển cam từ 75% và đỏ từ 90%. Ứng dụng chạy nhiều tiến trình có số lượng ghi cạnh tên; bấm vào thì danh sách được thay bằng mọi tiến trình của app đó kèm pid, tốn nhất ở trên (cuộn để xem hết); bấm lại vào tên app để quay về. App một tiến trình cũng bấm vào được. Danh sách ứng dụng được lấy tại thời điểm mở menu. Đóng rồi mở lại để làm mới.
 
 ## Cách tính số liệu
 
