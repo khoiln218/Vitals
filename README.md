@@ -1,12 +1,15 @@
-# SysBar
+# Vitals
+
+<img src="logo.png" width="128" alt="Logo Vitals">
 
 Xem CPU và RAM ngay trên thanh menu của macOS:
 
 ```
-[icon chip] 23%   [icon thanh RAM] 76%
+ CPU   RAM
+ 23%   76%
 ```
 
-Icon đầu là CPU, icon sau là RAM.
+Hai cột nhỏ, nhãn ở trên và số ở dưới: CPU bên trái, RAM bên phải.
 
 Viết bằng Swift + AppKit, không dùng thư viện ngoài. App chỉ nằm trên thanh menu, không có icon ở Dock.
 
@@ -21,10 +24,10 @@ Nên build ngay trên máy sẽ dùng: `build.sh` build theo chip và phiên b�
 
 ```bash
 ./build.sh install   # build, chép vào ~/Applications và mở app
-./build.sh           # chỉ build ra build/SysBar.app
+./build.sh           # chỉ build ra build/Vitals.app
 ```
 
-Ở lần chạy đầu sau khi cài, app tự bật **Mở cùng máy**, nên từ lần đăng nhập sau nó tự chạy. Muốn tắt thì bỏ chọn mục này trong menu.
+Ở lần chạy đầu sau khi cài, app tự bật **Mở cùng máy**, nên từ lần đăng nhập sau nó tự chạy. Muốn tắt thì bỏ chọn mục này trong **Tuỳ chọn**.
 
 Sau khi sửa mã, chạy lại `./build.sh install`. Bản đang chạy sẽ được thay bằng bản mới.
 
@@ -34,17 +37,14 @@ Bấm vào số trên thanh menu:
 
 | Mục | Nội dung |
 | --- | --- |
-| CPU | Tổng, tách user / system |
-| RAM | Đã dùng / tổng, gồm App, Wired, Nén |
-| Swap | Dung lượng swap đang dùng |
-| Tốn CPU nhất | 5 tiến trình |
-| Tốn RAM nhất | 5 tiến trình |
-| Chu kỳ cập nhật | 1, 2 (mặc định) hoặc 5 giây |
-| Mở cùng máy | Bật / tắt tự chạy khi đăng nhập |
+| Phần CPU | Tổng, số nhân, tải trung bình 1 phút, biểu đồ 60 lần cập nhật gần nhất, user / system, 5 tiến trình tốn CPU nhất |
+| Phần RAM | Đã dùng / tổng, thanh chia App / Wired / Nén, áp lực bộ nhớ, swap, 5 tiến trình tốn RAM nhất |
 | Mở Activity Monitor | |
-| Thoát SysBar | `⌘Q` khi menu đang mở |
+| Tuỳ chọn → Chu kỳ cập nhật | 1, 2 (mặc định) hoặc 5 giây |
+| Tuỳ chọn → Mở cùng máy | Bật / tắt tự chạy khi đăng nhập |
+| Thoát Vitals | `⌘Q` khi menu đang mở |
 
-Danh sách tiến trình được lấy tại thời điểm mở menu. Đóng rồi mở lại để làm mới.
+Số phần trăm chuyển cam từ 75% và đỏ từ 90%. Danh sách tiến trình được lấy tại thời điểm mở menu. Đóng rồi mở lại để làm mới.
 
 ## Cách tính số liệu
 
@@ -58,27 +58,29 @@ Danh sách tiến trình được lấy tại thời điểm mở menu. Đóng r
 In số liệu rồi thoát, không mở giao diện:
 
 ```bash
-./build/SysBar.app/Contents/MacOS/SysBar --print
+./build/Vitals.app/Contents/MacOS/Vitals --print
 ```
 
 ## Gỡ cài đặt
 
 1. Tắt **Mở cùng máy** trong menu (nếu đã bật).
-2. Chọn **Thoát SysBar**.
+2. Chọn **Thoát Vitals**.
 3. Xoá app và cài đặt đã lưu:
 
 ```bash
-rm -rf ~/Applications/SysBar.app
-defaults delete local.sysbar
+rm -rf ~/Applications/Vitals.app
+defaults delete local.vitals
 ```
 
 ## Lỗi thường gặp
 
-- **Không thấy số trên thanh menu**: thanh menu hết chỗ (nhất là máy có tai thỏ). Thoát bớt app trên thanh menu rồi mở lại SysBar.
+- **Không thấy số trên thanh menu**: thanh menu hết chỗ (nhất là máy có tai thỏ). Thoát bớt app trên thanh menu rồi mở lại Vitals.
 
 ## Cấu trúc
 
 | File | Nội dung |
 | --- | --- |
-| `main.swift` | Toàn bộ app: đọc số liệu, thanh menu, chế độ `--print` |
+| `main.swift` | Đọc số liệu, thanh menu, chế độ `--print` |
+| `Dashboard.swift` | Giao diện bảng số liệu trong menu (SwiftUI) |
+| `icon.swift` | Vẽ icon app; chạy `swift icon.swift` để tạo lại `AppIcon.icns` và `logo.png` |
 | `build.sh` | Build, tạo `Info.plist`, ký ad-hoc, cài đặt |

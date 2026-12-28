@@ -1,5 +1,6 @@
 import AppKit
 import ServiceManagement
+import SwiftUI
 
 // MARK: - Đọc số liệu hệ thống
 
@@ -86,12 +87,51 @@ struct MemoryUsage {
     }
 }
 
+/// Mức áp lực bộ nhớ do kernel báo: 1 bình thường, 2 cao, 4 nguy cấp.
+enum MemoryPressure: Int32 {
+    case normal = 1
+    case warning = 2
+    case critical = 4
+
+    var label: String {
+        switch self {
+        case .normal: return "Bình thường"
+        case .warning: return "Cao"
+        case .critical: return "Nguy cấp"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .normal: return .green
+        case .warning: return .orange
+        case .critical: return .red
+        }
+    }
+
+    static func read() -> MemoryPressure {
+        var level: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        guard sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0) == 0 else {
+            return .normal
+        }
+        return MemoryPressure(rawValue: level) ?? .normal
+    }
+}
+
+/// Tải trung bình trong 1 phút.
+func loadAverage() -> Double {
+    var loads = [0.0]
+    return getloadavg(&loads, 1) == 1 ? loads[0] : 0
+}
+
 func gigabytes(_ bytes: UInt64) -> String {
     String(format: "%.1f GB", Double(bytes) / 1_073_741_824)
 }
 
 struct ProcessUsage {
-    let name: String
+    let path: String
+    var name: String { (path as NSString).lastPathComponent }
     let cpu: Double
     let memory: UInt64
 }
@@ -100,7 +140,7 @@ struct ProcessUsage {
 func runningProcesses() -> [ProcessUsage] {
     let task = Process()
     task.executableURL = URL(fileURLWithPath: "/bin/ps")
-    task.arguments = ["-Aceo", "pcpu=,rss=,comm="]
+    task.arguments = ["-Aeo", "pcpu=,rss=,comm="]
     task.environment = ["LC_ALL": "en_US.UTF-8", "LC_NUMERIC": "C"]
     let pipe = Pipe()
     task.standardOutput = pipe
@@ -119,42 +159,40 @@ func runningProcesses() -> [ProcessUsage] {
         guard parts.count == 3, let cpu = Double(parts[0]), let rss = UInt64(parts[1]) else {
             return nil
         }
-        return ProcessUsage(name: String(parts[2]), cpu: cpu, memory: rss * 1024)
+        return ProcessUsage(path: String(parts[2]), cpu: cpu, memory: rss * 1024)
     }
 }
 
 // MARK: - Status bar
 
-/// Vẽ "icon số%  icon số%" thành một ảnh template, macOS tự đổi màu theo thanh menu.
+/// Vẽ hai cột "nhãn nhỏ trên, số dưới" thành một ảnh template, macOS tự đổi màu theo thanh menu.
 func statusImage(cpu: Double, memory: Double) -> NSImage {
-    // Chữ số đều nhau và chừa sẵn chỗ cho hai chữ số, để các icon bên cạnh không bị xê dịch.
+    // Chữ số đều nhau và cột đủ rộng cho "100%", để các icon bên cạnh không bị xê dịch.
     let attributes: [NSAttributedString.Key: Any] = [
-        .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        .font: NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .medium)
     ]
-    let minTextWidth = ("00%" as NSString).size(withAttributes: attributes).width
-    let configuration = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
-    let parts = [("cpu", cpu), ("memorychip", memory)].map { symbol, value in
-        let icon = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-            .withSymbolConfiguration(configuration) ?? NSImage()
-        let text = String(format: "%.0f%%", value) as NSString
-        let textWidth = max(minTextWidth, ceil(text.size(withAttributes: attributes).width))
-        return (icon: icon, text: text, textWidth: textWidth)
+    let columnWidth = ceil(("100%" as NSString).size(withAttributes: attributes).width)
+    let columnGap: CGFloat = 5
+    let labelAttributes: [NSAttributedString.Key: Any] = [
+        .font: NSFont.systemFont(ofSize: 7.5, weight: .bold), .kern: 0.4,
+    ]
+    let columns = [("CPU", cpu), ("RAM", memory)].map {
+        (label, value) -> (label: NSString, text: NSAttributedString) in
+        // Dấu % nhỏ hơn số để số nổi hơn.
+        let text = NSMutableAttributedString(
+            string: String(format: "%.0f%%", value), attributes: attributes)
+        text.addAttribute(
+            .font, value: NSFont.systemFont(ofSize: 7, weight: .medium),
+            range: NSRange(location: text.length - 1, length: 1))
+        return (label: label as NSString, text: text)
     }
 
-    let iconGap: CGFloat = 3
-    let groupGap: CGFloat = 8
-    let width = parts.reduce(groupGap) { $0 + $1.icon.size.width + iconGap + $1.textWidth }
-    let image = NSImage(size: NSSize(width: ceil(width), height: 18), flipped: false) { rect in
-        var x: CGFloat = 0
-        for part in parts {
-            let size = part.icon.size
-            part.icon.draw(in: NSRect(
-                x: x, y: (rect.height - size.height) / 2, width: size.width, height: size.height))
-            x += size.width + iconGap
-            let textHeight = part.text.size(withAttributes: attributes).height
-            part.text.draw(
-                at: NSPoint(x: x, y: (rect.height - textHeight) / 2), withAttributes: attributes)
-            x += part.textWidth + groupGap
+    let size = NSSize(width: columnWidth * 2 + columnGap, height: 22)
+    let image = NSImage(size: size, flipped: false) { _ in
+        for (index, column) in columns.enumerated() {
+            let x = CGFloat(index) * (columnWidth + columnGap)
+            column.label.draw(at: NSPoint(x: x, y: 12.5), withAttributes: labelAttributes)
+            column.text.draw(at: NSPoint(x: x, y: 1))
         }
         return true
     }
@@ -166,15 +204,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let sampler = CPUSampler()
     private var timer: Timer?
-    private var cpu = CPUUsage()
-    private var memory = MemoryUsage.read()
-
-    private let cpuItem = NSMenuItem()
-    private let memoryItem = NSMenuItem()
-    private let memoryDetailItem = NSMenuItem()
-    private let swapItem = NSMenuItem()
-    private let topCPUItems = (0..<5).map { _ in NSMenuItem() }
-    private let topMemoryItems = (0..<5).map { _ in NSMenuItem() }
+    private let model = DashboardModel()
     private let loginItem = NSMenuItem()
     private var intervalItems: [NSMenuItem] = []
 
@@ -212,17 +242,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
 
-        [cpuItem, memoryItem, memoryDetailItem, swapItem].forEach(menu.addItem)
-
+        let dashboard = NSHostingView(rootView: DashboardView(model: model))
+        dashboard.frame.size = dashboard.fittingSize
+        let dashboardItem = NSMenuItem()
+        dashboardItem.view = dashboard
+        menu.addItem(dashboardItem)
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Tốn CPU nhất", action: nil, keyEquivalent: ""))
-        topCPUItems.forEach(menu.addItem)
 
-        menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Tốn RAM nhất", action: nil, keyEquivalent: ""))
-        topMemoryItems.forEach(menu.addItem)
+        let monitor = NSMenuItem(
+            title: "Mở Activity Monitor", action: #selector(openActivityMonitor), keyEquivalent: "")
+        monitor.target = self
+        monitor.image = menuIcon("waveform.path.ecg")
+        menu.addItem(monitor)
 
-        menu.addItem(.separator())
+        let settingsMenu = NSMenu()
         let intervalMenu = NSMenu()
         for seconds in [1, 2, 5] {
             let item = NSMenuItem(
@@ -235,22 +268,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let intervalRoot = NSMenuItem(title: "Chu kỳ cập nhật", action: nil, keyEquivalent: "")
         intervalRoot.submenu = intervalMenu
-        menu.addItem(intervalRoot)
+        settingsMenu.addItem(intervalRoot)
 
         loginItem.title = "Mở cùng máy"
         loginItem.action = #selector(toggleLogin)
         loginItem.target = self
-        menu.addItem(loginItem)
+        settingsMenu.addItem(loginItem)
 
-        let monitor = NSMenuItem(
-            title: "Mở Activity Monitor", action: #selector(openActivityMonitor), keyEquivalent: "")
-        monitor.target = self
-        menu.addItem(monitor)
+        let settingsRoot = NSMenuItem(title: "Tuỳ chọn", action: nil, keyEquivalent: "")
+        settingsRoot.submenu = settingsMenu
+        settingsRoot.image = menuIcon("gearshape")
+        menu.addItem(settingsRoot)
 
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(
-            title: "Thoát SysBar", action: #selector(NSApplication.terminate), keyEquivalent: "q"))
+        let quit = NSMenuItem(
+            title: "Thoát Vitals", action: #selector(NSApplication.terminate), keyEquivalent: "q")
+        quit.image = menuIcon("power")
+        menu.addItem(quit)
         return menu
+    }
+
+    private func menuIcon(_ symbol: String) -> NSImage? {
+        NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
     }
 
     private func startTimer() {
@@ -263,42 +302,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func update() {
-        cpu = sampler.sample()
-        memory = MemoryUsage.read()
+        let cpu = sampler.sample()
+        let memory = MemoryUsage.read()
+        model.record(cpu: cpu, memory: memory)
 
         statusItem.button?.image = statusImage(cpu: cpu.total, memory: memory.percent)
         statusItem.button?.setAccessibilityLabel(
             String(format: "CPU %.0f%%, RAM %.0f%%", cpu.total, memory.percent))
-
-        cpuItem.title = String(
-            format: "CPU %.1f%%  (user %.1f%% · system %.1f%%)", cpu.total, cpu.user, cpu.system)
-        memoryItem.title = "RAM \(gigabytes(memory.used)) / \(gigabytes(memory.total))"
-        memoryDetailItem.title = "App \(gigabytes(memory.app)) · Wired \(gigabytes(memory.wired))"
-            + " · Nén \(gigabytes(memory.compressed))"
-        swapItem.title = "Swap \(gigabytes(memory.swap))"
     }
 
     /// Chỉ chạy `ps` khi người dùng mở menu.
     func menuWillOpen(_ menu: NSMenu) {
-        let processes = runningProcesses()
-
-        let byCPU = processes.sorted { $0.cpu > $1.cpu }
-        for (index, item) in topCPUItems.enumerated() {
-            item.isHidden = index >= byCPU.count
-            if !item.isHidden {
-                item.title = String(format: "   %.1f%%  ", byCPU[index].cpu) + byCPU[index].name
-            }
-        }
-
-        let byMemory = processes.sorted { $0.memory > $1.memory }
-        for (index, item) in topMemoryItems.enumerated() {
-            item.isHidden = index >= byMemory.count
-            if !item.isHidden {
-                let megabytes = Double(byMemory[index].memory) / 1_048_576
-                item.title = String(format: "   %.0f MB  ", megabytes) + byMemory[index].name
-            }
-        }
-
+        // Menu con dùng menu khác nên không kích hoạt hàm này.
+        model.record(processes: runningProcesses())
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
     }
 
