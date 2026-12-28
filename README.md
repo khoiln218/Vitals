@@ -32,21 +32,21 @@ Bấm vào số trên thanh menu:
 
 | Mục | Nội dung |
 | --- | --- |
-| Phần CPU | Tổng, số nhân, tải trung bình 1 phút, biểu đồ 60 lần cập nhật gần nhất, user / system, 5 tiến trình tốn CPU nhất |
-| Phần RAM | Đã dùng / tổng, thanh chia App / Wired / Nén, áp lực bộ nhớ, swap, 5 tiến trình tốn RAM nhất |
+| Phần CPU | Tổng, số nhân, tải trung bình 1 phút, biểu đồ 60 lần cập nhật gần nhất, user / system, 5 ứng dụng tốn CPU nhất |
+| Phần RAM | Đã dùng / tổng, thanh chia App / Wired / Nén, áp lực bộ nhớ, swap, 5 ứng dụng tốn RAM nhất |
 | Mở Activity Monitor | |
 | Tuỳ chọn → Chu kỳ cập nhật | 1, 2 (mặc định) hoặc 5 giây |
 | Tuỳ chọn → Mở cùng máy | Bật / tắt tự chạy khi đăng nhập |
 | Thoát Vitals | `⌘Q` khi menu đang mở |
 
-Số phần trăm chuyển cam từ 75% và đỏ từ 90%. Danh sách tiến trình được lấy tại thời điểm mở menu. Đóng rồi mở lại để làm mới.
+Số phần trăm chuyển cam từ 75% và đỏ từ 90%. Ứng dụng chạy nhiều tiến trình có số lượng ghi cạnh tên; bấm vào thì danh sách được thay bằng mọi tiến trình của app đó kèm pid, tốn nhất ở trên (cuộn để xem hết); bấm lại vào tên app để quay về. Danh sách ứng dụng được lấy tại thời điểm mở menu. Đóng rồi mở lại để làm mới.
 
 ## Cách tính số liệu
 
 - **CPU %**: trung bình trên mọi nhân trong khoảng giữa hai lần cập nhật, từ 0 đến 100%.
-- **CPU % của từng tiến trình**: lấy từ `ps`, tính theo một nhân, nên có thể vượt 100%.
+- **CPU % của từng ứng dụng**: tổng số `ps` báo cho mọi tiến trình của app, tính theo một nhân, nên có thể vượt 100%.
 - **RAM đã dùng**: App + Wired + Nén, theo cách tính "Memory Used" của Activity Monitor. Số này không gồm file cache, nên thấp hơn số `used` của lệnh `top`.
-- **RAM của từng tiến trình**: là RSS lấy từ `ps`, có thể lệch với cột Memory của Activity Monitor.
+- **RAM của từng ứng dụng**: tổng của mọi tiến trình thuộc app. Cả CPU và RAM đều gộp cả tiến trình phụ (helper, tab trình duyệt). Chương trình chạy từ terminal (máy ảo, `node`…) không tính vào app chứa terminal mà đứng riêng theo tên. Mỗi tiến trình tính theo "memory footprint" như cột Memory của Activity Monitor; riêng tiến trình của user khác (hệ thống) không đọc được số này nên dùng RSS.
 
 ## Kiểm tra bằng terminal
 

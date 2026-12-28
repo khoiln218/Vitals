@@ -14,6 +14,8 @@ final class DashboardModel: ObservableObject {
     @Published var pressure = MemoryPressure.normal
     @Published var topCPU: [ProcessUsage] = []
     @Published var topMemory: [ProcessUsage] = []
+    /// Dòng đang xổ chi tiết, mỗi lúc một dòng.
+    @Published var expanded: String?
 
     func record(cpu: CPUUsage, memory: MemoryUsage) {
         self.cpu = cpu
@@ -24,8 +26,9 @@ final class DashboardModel: ObservableObject {
     }
 
     func record(processes: [ProcessUsage]) {
-        topCPU = Array(processes.sorted { $0.cpu > $1.cpu }.prefix(Self.processCount))
-        topMemory = Array(processes.sorted { $0.memory > $1.memory }.prefix(Self.processCount))
+        let apps = usageByApp(processes)
+        topCPU = Array(apps.sorted { $0.cpu > $1.cpu }.prefix(Self.processCount))
+        topMemory = Array(apps.sorted { $0.memory > $1.memory }.prefix(Self.processCount))
     }
 }
 
@@ -57,7 +60,9 @@ struct DashboardView: View {
                        value: String(format: "%.1f%%", model.cpu.system))
                 Spacer()
             }
-            ProcessList(processes: model.topCPU) { String(format: "%.1f%%", $0.cpu) }
+            ProcessList(model: model, id: "cpu", processes: model.topCPU, amount: { $0.cpu }) {
+                String(format: "%.1f%%", $0.cpu)
+            }
         }
     }
 
@@ -83,7 +88,10 @@ struct DashboardView: View {
                 Spacer()
                 Legend(color: .gray, title: "Swap", value: gigabytes(memory.swap))
             }
-            ProcessList(processes: model.topMemory) { processMemory($0.memory) }
+            ProcessList(model: model, id: "ram", processes: model.topMemory,
+                        amount: { Double($0.memory) }, detailValue: { processMemory($0.memory) }) {
+                gigabytes($0.memory)
+            }
         }
     }
 }
@@ -91,8 +99,8 @@ struct DashboardView: View {
 /// Icon của app chứa tiến trình (tiến trình phụ dùng icon của app mẹ).
 private func processIcon(_ path: String) -> NSImage {
     let file: String
-    if let bundle = path.range(of: ".app/") {
-        file = String(path[..<bundle.lowerBound]) + ".app"
+    if let bundle = appBundle(path) {
+        file = bundle
     } else {
         file = path.hasPrefix("/") ? path : "/bin/ls"  // icon tệp chạy mặc định
     }
@@ -208,30 +216,98 @@ private struct StackedBar: View {
     }
 }
 
-/// Luôn đủ số dòng, để chiều cao của menu không đổi khi dữ liệu về.
+/// Chiều cao luôn cố định, vì NSMenu không giãn theo khi đang mở (phần dưới sẽ bị cắt).
+/// Bấm vào app có nhiều tiến trình thì chi tiết thế chỗ cả danh sách; bấm lại để quay về.
 private struct ProcessList: View {
+    static let rowHeight: CGFloat = 16
+    static let spacing: CGFloat = 2
+    static let detailHeight: CGFloat = 15
+    static var height: CGFloat {
+        CGFloat(DashboardModel.processCount) * (rowHeight + spacing) - spacing
+    }
+
+    @ObservedObject var model: DashboardModel
+    let id: String
     let processes: [ProcessUsage]
+    /// Số dùng để xếp hạng tiến trình con.
+    let amount: (ProcessUsage) -> Double
+    /// Cách ghi số của tiến trình con, nếu khác dòng tổng của app.
+    var detailValue: ((ProcessUsage) -> String)? = nil
     let value: (ProcessUsage) -> String
 
     var body: some View {
-        VStack(spacing: 2) {
-            ForEach(0..<DashboardModel.processCount, id: \.self) { index in
-                let process = index < processes.count ? processes[index] : nil
-                HStack(spacing: 6) {
-                    Group {
-                        if let process = process {
-                            Image(nsImage: processIcon(process.path)).resizable()
-                        } else {
-                            Color.clear
+        VStack(spacing: Self.spacing) {
+            if let app = processes.first(where: { id + $0.path == model.expanded }) {
+                row(app, count: app.processes.count, isExpanded: true)
+                    .contentShape(Rectangle())
+                    .onTapGesture { model.expanded = nil }
+                details(app)
+            } else {
+                ForEach(0..<DashboardModel.processCount, id: \.self) { index in
+                    let process = index < processes.count ? processes[index] : nil
+                    let count = process?.processes.count ?? 0
+                    row(process, count: count, isExpanded: false)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            if count > 1, let process = process { model.expanded = id + process.path }
                         }
-                    }
-                    .frame(width: 16, height: 16)
-                    Text(process?.name ?? " ").lineLimit(1).truncationMode(.middle)
-                    Spacer()
-                    Text(process.map(value) ?? " ").monospacedDigit().foregroundColor(.secondary)
                 }
-                .font(.system(size: 11))
             }
         }
+        .frame(height: Self.height, alignment: .top)
+    }
+
+    private func row(_ process: ProcessUsage?, count: Int, isExpanded: Bool) -> some View {
+        HStack(spacing: 6) {
+            Group {
+                if let process = process {
+                    Image(nsImage: processIcon(process.path)).resizable()
+                } else {
+                    Color.clear
+                }
+            }
+            .frame(width: 16, height: 16)
+            Text(process?.name ?? " ").lineLimit(1).truncationMode(.middle)
+            if count > 1 {
+                Text("\(count)").monospacedDigit().foregroundColor(.secondary)
+                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundColor(.secondary)
+            }
+            Spacer()
+            Text(process.map(value) ?? " ").monospacedDigit().foregroundColor(.secondary)
+        }
+        .font(.system(size: 11))
+        .frame(height: Self.rowHeight)
+    }
+
+    /// Mọi tiến trình của app, tốn nhất ở trên, cuộn trong phần còn lại của danh sách.
+    private func details(_ app: ProcessUsage) -> some View {
+        let prefix = app.name + " "  // bỏ tên app lặp lại ở đầu tên tiến trình
+        let sorted = app.processes.sorted { amount($0) > amount($1) }
+        return ScrollView {
+            VStack(spacing: 0) {
+                ForEach(sorted, id: \.pid) { child in
+                    detailRow(
+                        child.name.hasPrefix(prefix) ? String(child.name.dropFirst(prefix.count)) : child.name,
+                        note: "pid \(child.pid)", value: (detailValue ?? value)(child))
+                }
+            }
+            .padding(.trailing, 10)  // chừa chỗ cho thanh cuộn
+        }
+        .frame(height: Self.height - Self.rowHeight - Self.spacing)
+        .padding(.leading, 22)
+    }
+
+    private func detailRow(_ name: String, note: String, value: String) -> some View {
+        HStack(spacing: 4) {
+            Text(name).lineLimit(1).truncationMode(.middle)
+            Text(note).monospacedDigit().opacity(0.6).fixedSize()
+            Spacer()
+            Text(value).monospacedDigit().fixedSize()
+        }
+        .font(.system(size: 10))
+        .foregroundColor(.secondary)
+        .frame(height: Self.detailHeight)
     }
 }

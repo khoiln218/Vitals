@@ -130,17 +130,73 @@ func gigabytes(_ bytes: UInt64) -> String {
 }
 
 struct ProcessUsage {
+    var pid: pid_t = 0
     let path: String
-    var name: String { (path as NSString).lastPathComponent }
-    let cpu: Double
-    let memory: UInt64
+    var name: String {
+        let file = (path as NSString).lastPathComponent
+        return file.hasSuffix(".app") ? String(file.dropLast(4)) : file
+    }
+    var cpu = 0.0
+    var memory: UInt64 = 0
+    /// Các tiến trình đã gộp vào app; rỗng với một tiến trình đơn.
+    var processes: [ProcessUsage] = []
+}
+
+/// Gói .app ngoài cùng chứa file, nên tiến trình phụ được tính cho app mẹ.
+func appBundle(_ path: String) -> String? {
+    path.range(of: ".app/").map { String(path[..<$0.lowerBound]) + ".app" }
+}
+
+/// pid của app "chịu trách nhiệm" cho một tiến trình, ví dụ Safari với các tiến trình WebKit.
+/// Hàm này không công khai nên nạp bằng dlsym; không có thì chỉ gộp theo đường dẫn.
+private let responsiblePID: (@convention(c) (pid_t) -> pid_t)? = {
+    let anyImage = UnsafeMutableRawPointer(bitPattern: -2)  // RTLD_DEFAULT
+    return dlsym(anyImage, "responsibility_get_pid_responsible_for_pid").map {
+        unsafeBitCast($0, to: (@convention(c) (pid_t) -> pid_t).self)
+    }
+}()
+
+/// "Memory footprint", cùng số với cột Memory của Activity Monitor.
+/// Trả về nil với tiến trình của user khác.
+private func footprint(_ pid: pid_t) -> UInt64? {
+    var info = rusage_info_v4()
+    let result = withUnsafeMutablePointer(to: &info) {
+        $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
+            proc_pid_rusage(pid, RUSAGE_INFO_V4, $0)
+        }
+    }
+    return result == 0 ? info.ri_phys_footprint : nil
+}
+
+/// Cộng CPU và RAM của các tiến trình thuộc cùng một app. Tiến trình không thuộc app nào
+/// được gộp theo file chạy.
+func usageByApp(_ processes: [ProcessUsage]) -> [ProcessUsage] {
+    let paths = Dictionary(processes.map { ($0.pid, $0.path) }, uniquingKeysWith: { first, _ in first })
+    var totals: [String: ProcessUsage] = [:]
+    for process in processes {
+        var app = appBundle(process.path)
+        // Dịch vụ XPC của hệ thống nằm ngoài gói .app nên phải hỏi app nào đang dùng nó.
+        // Không áp dụng cho tiến trình khác, để máy ảo chạy từ terminal không bị tính vào IDE.
+        if app == nil, process.path.contains(".xpc/") {
+            app = responsiblePID.flatMap { paths[$0(process.pid)] }.flatMap(appBundle)
+        }
+        let key = app ?? process.path
+        var total = totals[key] ?? ProcessUsage(path: key)
+        total.cpu += process.cpu
+        var child = process
+        child.memory = footprint(process.pid) ?? process.memory
+        total.memory += child.memory
+        total.processes.append(child)
+        totals[key] = total
+    }
+    return Array(totals.values)
 }
 
 /// Danh sách tiến trình lấy từ `ps` (đọc được cả tiến trình của user khác).
 func runningProcesses() -> [ProcessUsage] {
     let task = Process()
     task.executableURL = URL(fileURLWithPath: "/bin/ps")
-    task.arguments = ["-Aeo", "pcpu=,rss=,comm="]
+    task.arguments = ["-Aeo", "pid=,pcpu=,rss=,comm="]
     task.environment = ["LC_ALL": "en_US.UTF-8", "LC_NUMERIC": "C"]
     let pipe = Pipe()
     task.standardOutput = pipe
@@ -155,11 +211,11 @@ func runningProcesses() -> [ProcessUsage] {
     task.waitUntilExit()
 
     return String(decoding: data, as: UTF8.self).split(separator: "\n").compactMap { line in
-        let parts = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
-        guard parts.count == 3, let cpu = Double(parts[0]), let rss = UInt64(parts[1]) else {
-            return nil
-        }
-        return ProcessUsage(path: String(parts[2]), cpu: cpu, memory: rss * 1024)
+        let parts = line.split(separator: " ", maxSplits: 3, omittingEmptySubsequences: true)
+        guard parts.count == 4, let pid = pid_t(parts[0]), let cpu = Double(parts[1]),
+            let rss = UInt64(parts[2])
+        else { return nil }
+        return ProcessUsage(pid: pid, path: String(parts[3]), cpu: cpu, memory: rss * 1024)
     }
 }
 
@@ -342,6 +398,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
     }
 
+    /// Lần mở sau bắt đầu lại với danh sách thu gọn.
+    func menuDidClose(_ menu: NSMenu) {
+        model.expanded = nil
+    }
+
     @objc private func changeInterval(_ sender: NSMenuItem) {
         interval = TimeInterval(sender.tag)
         intervalItems.forEach { $0.state = $0 === sender ? .on : .off }
@@ -378,7 +439,17 @@ if CommandLine.arguments.contains("--print") {
     print(String(format: "CPU %.1f%% (user %.1f, system %.1f)", cpu.total, cpu.user, cpu.system))
     print("RAM \(gigabytes(memory.used)) / \(gigabytes(memory.total))"
         + String(format: " (%.0f%%), swap ", memory.percent) + gigabytes(memory.swap))
-    print("Processes: \(runningProcesses().count)")
+    let processes = runningProcesses()
+    print("Processes: \(processes.count)")
+    let apps = usageByApp(processes)
+    print("Top CPU:")
+    for app in apps.sorted(by: { $0.cpu > $1.cpu }).prefix(DashboardModel.processCount) {
+        print(String(format: "  %.1f%% ", app.cpu) + app.name)
+    }
+    print("Top RAM:")
+    for app in apps.sorted(by: { $0.memory > $1.memory }).prefix(DashboardModel.processCount) {
+        print("  \(gigabytes(app.memory)) \(app.name) (\(app.processes.count) tiến trình)")
+    }
     exit(0)
 }
 
