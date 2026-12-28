@@ -165,35 +165,59 @@ func runningProcesses() -> [ProcessUsage] {
 
 // MARK: - Status bar
 
-/// Vẽ hai cột "nhãn nhỏ trên, số dưới" thành một ảnh template, macOS tự đổi màu theo thanh menu.
+/// Vẽ icon con chip (CPU) và thanh RAM đặc, số phần trăm khoét rỗng ở giữa. Ảnh template nên macOS tự đổi màu.
 func statusImage(cpu: Double, memory: Double) -> NSImage {
-    // Chữ số đều nhau và cột đủ rộng cho "100%", để các icon bên cạnh không bị xê dịch.
-    let attributes: [NSAttributedString.Key: Any] = [
-        .font: NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .medium)
-    ]
-    let columnWidth = ceil(("100%" as NSString).size(withAttributes: attributes).width)
-    let columnGap: CGFloat = 5
-    let labelAttributes: [NSAttributedString.Key: Any] = [
-        .font: NSFont.systemFont(ofSize: 7.5, weight: .bold), .kern: 0.4,
-    ]
-    let columns = [("CPU", cpu), ("RAM", memory)].map {
-        (label, value) -> (label: NSString, text: NSAttributedString) in
-        // Dấu % nhỏ hơn số để số nổi hơn.
-        let text = NSMutableAttributedString(
-            string: String(format: "%.0f%%", value), attributes: attributes)
-        text.addAttribute(
-            .font, value: NSFont.systemFont(ofSize: 7, weight: .medium),
-            range: NSRange(location: text.length - 1, length: 1))
-        return (label: label as NSString, text: text)
+    let iconWidth: CGFloat = 23
+    let iconGap: CGFloat = 5
+    let height: CGFloat = 22
+    // Hai thân cùng kích thước và cùng nằm giữa thanh menu để hai số thẳng hàng.
+    let bodyHeight: CGFloat = 11
+    let bodyY = (height - bodyHeight) / 2
+
+    func pill(_ rect: NSRect, radius: CGFloat) {
+        NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
     }
 
-    let size = NSSize(width: columnWidth * 2 + columnGap, height: 22)
+    /// Khoét số ra khỏi thân icon, canh giữa theo cả hai chiều.
+    func punchValue(_ value: Double, in body: NSRect) {
+        let font = NSFont.systemFont(ofSize: 9.5, weight: .semibold)
+        let text = NSAttributedString(
+            string: String(format: "%.0f", value), attributes: [.font: font])
+
+        NSGraphicsContext.current?.compositingOperation = .destinationOut
+        // Không có .usesLineFragmentOrigin thì y chính là đường chân chữ, nên số canh giữa chính xác.
+        text.draw(with: NSRect(
+            x: body.midX - text.size().width / 2, y: body.midY - font.capHeight / 2,
+            width: 0, height: 0), options: [])
+        NSGraphicsContext.current?.compositingOperation = .sourceOver
+    }
+
+    let size = NSSize(width: iconWidth * 2 + iconGap, height: height)
     let image = NSImage(size: size, flipped: false) { _ in
-        for (index, column) in columns.enumerated() {
-            let x = CGFloat(index) * (columnWidth + columnGap)
-            column.label.draw(at: NSPoint(x: x, y: 12.5), withAttributes: labelAttributes)
-            column.text.draw(at: NSPoint(x: x, y: 1))
+        NSColor.black.set()
+
+        // CPU: con chip với các chân bo tròn ở trên và dưới.
+        let chip = NSRect(x: 0, y: bodyY, width: iconWidth, height: bodyHeight)
+        pill(chip, radius: 3)
+        for offset in [-7.5, -2.5, 2.5, 7.5] {
+            let x = chip.midX + offset - 0.75
+            pill(NSRect(x: x, y: chip.maxY - 1, width: 1.5, height: 2.5), radius: 0.75)
+            pill(NSRect(x: x, y: chip.minY - 1.5, width: 1.5, height: 2.5), radius: 0.75)
         }
+        punchValue(cpu, in: chip)
+
+        // RAM: thanh nhớ có khuyết hai bên và hàng chân tiếp xúc ở đáy, chừa khe khoá ở giữa.
+        let stick = NSRect(x: iconWidth + iconGap, y: bodyY, width: iconWidth, height: bodyHeight)
+        pill(stick, radius: 2)
+        NSGraphicsContext.current?.compositingOperation = .destinationOut
+        for x in [stick.minX, stick.maxX] {
+            NSBezierPath(ovalIn: NSRect(x: x - 1.3, y: stick.midY - 1.3, width: 2.6, height: 2.6)).fill()
+        }
+        NSGraphicsContext.current?.compositingOperation = .sourceOver
+        for offset in [-7.5, -4.0, 4.0, 7.5] {
+            pill(NSRect(x: stick.midX + offset - 1, y: stick.minY - 1.5, width: 2, height: 2.5), radius: 0.5)
+        }
+        punchValue(memory, in: stick)
         return true
     }
     image.isTemplate = true

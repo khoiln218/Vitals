@@ -4,12 +4,7 @@
 
 Xem CPU và RAM ngay trên thanh menu của macOS:
 
-```
- CPU   RAM
- 23%   76%
-```
-
-Hai cột nhỏ, nhãn ở trên và số ở dưới: CPU bên trái, RAM bên phải.
+Hai icon, số phần trăm nằm bên trong: con chip (CPU) bên trái, thanh RAM bên phải.
 
 Viết bằng Swift + AppKit, không dùng thư viện ngoài. App chỉ nằm trên thanh menu, không có icon ở Dock.
 
