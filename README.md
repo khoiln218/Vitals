@@ -36,6 +36,7 @@ Bấm vào số trên thanh menu:
 | Phần RAM | Đã dùng / tổng, thanh chia App / Wired / Nén, áp lực bộ nhớ, swap, 5 ứng dụng tốn RAM nhất |
 | Tắt ứng dụng | Chuột phải vào app rồi chọn **Tắt** (app được hỏi lưu file) hoặc **Buộc tắt** (bấm hai lần). Bảng vẫn mở. Mờ đi với tiến trình hệ thống, loginwindow và Vitals |
 | Mở Activity Monitor | |
+| Giữ màn hình luôn sáng | Bật / tắt chặn màn hình tự tắt và máy tự ngủ khi để yên, cả khi dùng pin. Khi bật có thêm icon cái cốc trên thanh menu. Tự tắt khi khoá máy, gập máy hoặc thoát Vitals |
 | Tuỳ chọn → Chu kỳ cập nhật | 1, 2 (mặc định) hoặc 5 giây |
 | Tuỳ chọn → Mở cùng máy | Bật / tắt tự chạy khi đăng nhập |
 | Thoát Vitals | `⌘Q` khi menu đang mở |

@@ -1,4 +1,5 @@
 import AppKit
+import IOKit.pwr_mgt
 import ServiceManagement
 import SwiftUI
 
@@ -247,7 +248,8 @@ func quit(_ app: ProcessUsage, force: Bool) {
 // MARK: - Status bar
 
 /// Vẽ icon con chip (CPU) và thanh RAM đặc, số phần trăm khoét rỗng ở giữa. Ảnh template nên macOS tự đổi màu.
-func statusImage(cpu: Double, memory: Double) -> NSImage {
+/// Khi đang giữ màn hình sáng thì có thêm cái cốc ở bên phải.
+func statusImage(cpu: Double, memory: Double, awake: Bool) -> NSImage {
     let iconWidth: CGFloat = 23
     let iconGap: CGFloat = 5
     let height: CGFloat = 22
@@ -273,7 +275,13 @@ func statusImage(cpu: Double, memory: Double) -> NSImage {
         NSGraphicsContext.current?.compositingOperation = .sourceOver
     }
 
-    let size = NSSize(width: iconWidth * 2 + iconGap, height: height)
+    let cup = awake
+        ? NSImage(systemSymbolName: "cup.and.saucer.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .regular))
+        : nil
+    let cupX = iconWidth * 2 + iconGap * 2
+    let width = cup.map { cupX + $0.size.width } ?? iconWidth * 2 + iconGap
+    let size = NSSize(width: width, height: height)
     let image = NSImage(size: size, flipped: false) { _ in
         NSColor.black.set()
 
@@ -299,10 +307,29 @@ func statusImage(cpu: Double, memory: Double) -> NSImage {
             pill(NSRect(x: stick.midX + offset - 1, y: stick.minY - 1.5, width: 2, height: 2.5), radius: 0.5)
         }
         punchValue(memory, in: stick)
+
+        if let cup {
+            cup.draw(in: NSRect(
+                x: cupX, y: (height - cup.size.height) / 2,
+                width: cup.size.width, height: cup.size.height))
+        }
         return true
     }
     image.isTemplate = true
     return image
+}
+
+/// Swift không đọc được macro kIOPMMessageClamshellStateChange nên phải ghi thẳng giá trị.
+let lidMessage: UInt32 = 0xE003_4100
+
+/// macOS gọi hàm này khi nắp máy đóng hoặc mở; bit 0 của `argument` là 1 khi nắp đóng.
+func lidCallback(
+    context: UnsafeMutableRawPointer?, service: io_service_t, message: UInt32,
+    argument: UnsafeMutableRawPointer?
+) {
+    guard message == lidMessage, let context else { return }
+    let closed = Int(bitPattern: argument) & Int(kClamshellStateBit) != 0
+    Unmanaged<AppDelegate>.fromOpaque(context).takeUnretainedValue().lidChanged(closed: closed)
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -312,6 +339,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var refreshTimer: Timer?
     private let model = DashboardModel()
     private let loginItem = NSMenuItem()
+    private let awakeItem = NSMenuItem()
+    /// Khác nil khi đang giữ màn hình sáng. Không lưu lại, để không vô tình hao pin sau lần mở app sau.
+    private var awakeActivity: NSObjectProtocol?
+    private var lidClosed = false
+    private var lidNotifier: io_object_t = 0
     private var intervalItems: [NSMenuItem] = []
 
     private var interval: TimeInterval {
@@ -327,6 +359,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         model.onQuit = { [weak self] app, force in self?.quitKeepingMenu(app, force: force) }
         update()
         startTimer()
+        // Khoá máy thì thôi giữ màn hình sáng. Cần .deliverImmediately vì app nền bị hoãn thông báo.
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(screenLocked), name: .init("com.apple.screenIsLocked"),
+            object: nil, suspensionBehavior: .deliverImmediately)
+        watchLid()
         enableLoginOnFirstLaunch()
     }
 
@@ -361,6 +398,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         monitor.target = self
         monitor.image = menuIcon("waveform.path.ecg")
         menu.addItem(monitor)
+
+        awakeItem.title = "Giữ màn hình luôn sáng"
+        awakeItem.action = #selector(toggleAwake)
+        awakeItem.target = self
+        awakeItem.image = menuIcon("cup.and.saucer")
+        menu.addItem(awakeItem)
 
         let settingsMenu = NSMenu()
         let intervalMenu = NSMenu()
@@ -412,10 +455,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let cpu = sampler.sample()
         let memory = MemoryUsage.read()
         model.record(cpu: cpu, memory: memory)
+        updateStatusIcon()
+    }
 
-        statusItem.button?.image = statusImage(cpu: cpu.total, memory: memory.percent)
+    private func updateStatusIcon() {
+        let cpu = model.cpu.total
+        let memory = model.memory.percent
+        let awake = awakeActivity != nil
+        statusItem.button?.image = statusImage(cpu: cpu, memory: memory, awake: awake)
         statusItem.button?.setAccessibilityLabel(
-            String(format: "CPU %.0f%%, RAM %.0f%%", cpu.total, memory.percent))
+            String(format: "CPU %.0f%%, RAM %.0f%%", cpu, memory) + (awake ? ", đang giữ màn hình sáng" : ""))
     }
 
     /// Chỉ chạy `ps` khi người dùng mở menu.
@@ -451,6 +500,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         interval = TimeInterval(sender.tag)
         intervalItems.forEach { $0.state = $0 === sender ? .on : .off }
         startTimer()
+    }
+
+    /// Chặn màn hình tự tắt và máy tự ngủ khi để yên. macOS tự bỏ chặn khi app thoát.
+    private func setAwake(_ awake: Bool) {
+        if let activity = awakeActivity {
+            ProcessInfo.processInfo.endActivity(activity)
+            awakeActivity = nil
+        }
+        if awake {
+            awakeActivity = ProcessInfo.processInfo.beginActivity(
+                options: [.idleDisplaySleepDisabled, .idleSystemSleepDisabled],
+                reason: "Vitals keep display on")
+        }
+        awakeItem.state = awake ? .on : .off
+        updateStatusIcon()
+    }
+
+    @objc private func toggleAwake() {
+        setAwake(awakeActivity == nil)
+    }
+
+    @objc private func screenLocked() {
+        setAwake(false)
+    }
+
+    private func watchLid() {
+        let port = IONotificationPortCreate(kIOMainPortDefault)
+        IONotificationPortSetDispatchQueue(port, .main)
+        let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+        let result = IOServiceAddInterestNotification(
+            port, root, kIOGeneralInterest, lidCallback,
+            Unmanaged.passUnretained(self).toOpaque(), &lidNotifier)
+        IOObjectRelease(root)
+        if result != KERN_SUCCESS { NSLog("Cannot watch lid: \(result)") }
+    }
+
+    /// Chỉ tắt đúng lúc nắp vừa đóng, để vẫn bật lại được khi gập máy dùng màn hình ngoài.
+    func lidChanged(closed: Bool) {
+        if closed && !lidClosed { setAwake(false) }
+        lidClosed = closed
     }
 
     @objc private func toggleLogin() {
